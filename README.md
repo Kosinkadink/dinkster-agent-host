@@ -2,7 +2,7 @@
 
 `@dinkster/agent-host` lets an external agent harness inspect and edit Dinkster
 shared sessions without owning their lifecycle. It never ends or deletes a
-server session. Node 22 or newer is required.
+server session. Use Node 26.15.1 to match CI.
 
 An agent is a delegate of its user, not a second user. Its operations use a
 distinct actor id while the server applies the authenticated user's grants,
