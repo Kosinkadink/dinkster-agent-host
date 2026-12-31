@@ -2,7 +2,9 @@
 
 `@dinkster/agent-host` lets an external agent harness inspect and edit Dinkster
 shared sessions without owning their lifecycle. It never ends or deletes a
-server session. Use Node 26.15.1 to match CI.
+server session. For installation and ordinary editor use, start with the
+[Dinkster guide](https://github.com/Kosinkadink/Dinkster). This private
+workspace package runs from source; it does not start a Dinkster engine.
 
 An agent is a delegate of its user, not a second user. Its operations use a
 distinct actor id while the server applies the authenticated user's grants,
@@ -10,13 +12,19 @@ agent permission toggles, and shared-session role.
 
 ## Development
 
+Use Node.js 26.15.1 and pnpm 10.31.0 to match CI. From the checkout root:
+
 ```sh
 pnpm install --frozen-lockfile
 pnpm typecheck
 pnpm test
+pnpm --filter @dinkster/agent-host start -- commands list
 ```
 
-Public pull requests run the complete check suite on GitHub-hosted Ubuntu with
+The last command prints the command catalog without a server. For session
+operations, replace `http://127.0.0.1:8792` with your running engine's origin
+and see [Authentication](#authentication). The live integration tests opt in
+with `DINKSTER_AGENT_LIVE_URL`; CI runs the offline checks on Ubuntu with
 a five-minute budget. The workflow grants read-only repository contents and
 does not persist checkout credentials.
 
@@ -27,39 +35,33 @@ command.
 
 ## TypeScript API
 
-```ts
-import { connect, createSession } from '@dinkster/agent-host'
+In a TypeScript workspace consumer, use an existing shared session with a
+runnable workflow. This example submits a real job. Set `DINKSTER_SESSION_ID`
+to the session you intend to run and use a scope-wide delegation if required.
 
-const created = await createSession('http://127.0.0.1:8792')
-const session = await connect('http://127.0.0.1:8792', created.sessionId, {
+```ts
+import { connect } from '@dinkster/agent-host'
+
+const sessionId = process.env.DINKSTER_SESSION_ID
+if (!sessionId) throw new Error('Set DINKSTER_SESSION_ID')
+const session = await connect('http://127.0.0.1:8792', sessionId, {
+  token: process.env.DINKSTER_AGENT_TOKEN,
   owner: 'alice',
   harness: 'my-agent',
   displayName: 'Workflow agent',
 })
-const result = session.dispatch('node.add', {
-  graphId: 'g0',
-  type: 'KSampler',
-  position: { x: 100, y: 100 },
-})
-if (!result.ok) console.error(result.diagnostics)
-await session.settle()
-const submitted = await session.submit()
-if (!submitted.ok) {
-  console.error(submitted.diagnostics)
-} else {
-  const page = await session.events({ jobId: submitted.execution.prompt, waitMs: 30_000 })
-  console.log(page.events)
-  console.log(await session.inspect(submitted.execution.prompt))
-  console.log(await session.outputs(submitted.execution.prompt))
+try {
+  await session.settle()
+  const submitted = await session.submit()
+  if (!submitted.ok) {
+    console.error(submitted.diagnostics)
+  } else {
+    const jobId = submitted.execution.prompt
+    console.log(jobId, await session.events({ jobId, waitMs: 30_000 }))
+  }
+} finally {
+  session.close()
 }
-const proposalId = session.proposeSetting({
-  settingId: 'canvas.grid.visible',
-  value: false,
-  note: 'Reduce visual clutter',
-})
-session.withdrawProposal(proposalId)
-console.log(session.getDocument())
-session.close()
 ```
 
 `listSessions(baseUrl)` lists the sessions in the `shared` scope. The optional
@@ -101,7 +103,8 @@ and returns every event and operation Problem collected during that invocation.
 
 ## MCP stdio server
 
-An MCP-capable client can launch the stdio server from a checkout:
+After installing dependencies, substitute the absolute package path below.
+Run `tsx` via `pnpm exec` to keep script banners out of the stdio protocol:
 
 ```json
 {
@@ -110,7 +113,7 @@ An MCP-capable client can launch the stdio server from a checkout:
       "command": "pnpm",
       "args": [
         "--dir", "/path/to/dinkster-agent-host/packages/agent-host",
-        "start:mcp", "--", "--base-url", "http://127.0.0.1:8792"
+        "exec", "tsx", "src/mcp-main.ts", "--base-url", "http://127.0.0.1:8792"
       ]
     }
   }
@@ -128,13 +131,16 @@ harness.
 
 ## CLI
 
+These are independent examples. Substitute real IDs and use a node type from
+your catalog. Adding one node to an empty session is not a runnable workflow.
+
 ```sh
 pnpm --filter @dinkster/agent-host start -- --base-url http://127.0.0.1:8792 sessions create
 pnpm --filter @dinkster/agent-host start -- commands list
 pnpm --filter @dinkster/agent-host start -- \
   --base-url http://127.0.0.1:8792 --session SESSION_ID \
   dispatch --command node.add \
-  --params '{"graphId":"g0","type":"KSampler","position":{"x":100,"y":100}}'
+  --params '{"graphId":"g0","type":"dinkster.int","position":{"x":100,"y":100}}'
 pnpm --filter @dinkster/agent-host start -- \
   --base-url http://127.0.0.1:8792 --session SESSION_ID document get
 pnpm --filter @dinkster/agent-host start -- \
