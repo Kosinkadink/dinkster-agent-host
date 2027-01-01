@@ -6,6 +6,13 @@ server session. For installation and ordinary editor use, start with the
 [Dinkster guide](https://github.com/Kosinkadink/Dinkster). This private
 workspace package runs from source; it does not start a Dinkster engine.
 
+**Compatibility with Dinkster 0.0.27:** You can list and create sessions,
+read documents, dispatch edits and follow execution events. `document compile`,
+`job submit` and `problems get` fail with `schema wire version mismatch`:
+the [pinned client](SOURCE_REVISIONS.md) reads version 1 and the engine sends
+version 3. The same limitation applies to these operations through MCP and
+TypeScript. Connecting to a session does not establish compiler compatibility.
+
 An agent is a delegate of its user, not a second user. Its operations use a
 distinct actor id while the server applies the authenticated user's grants,
 agent permission toggles, and shared-session role.
@@ -22,7 +29,7 @@ pnpm --filter @dinkster/agent-host start -- commands list
 ```
 
 The last command prints the command catalog without a server. For session
-operations, replace `http://127.0.0.1:8792` with your running engine's origin
+operations, replace `http://127.0.0.1:3639` with your running engine's origin
 and see [Authentication](#authentication). The live integration tests opt in
 with `DINKSTER_AGENT_LIVE_URL`; CI runs the offline checks on Ubuntu with
 a five-minute budget. The workflow grants read-only repository contents and
@@ -35,16 +42,15 @@ command.
 
 ## TypeScript API
 
-In a TypeScript workspace consumer, use an existing shared session with a
-runnable workflow. This example submits a real job. Set `DINKSTER_SESSION_ID`
-to the session you intend to run and use a scope-wide delegation if required.
+In a TypeScript workspace consumer, set `DINKSTER_SESSION_ID` to an existing
+shared session. This example reads its document without submitting a job.
 
 ```ts
 import { connect } from '@dinkster/agent-host'
 
 const sessionId = process.env.DINKSTER_SESSION_ID
 if (!sessionId) throw new Error('Set DINKSTER_SESSION_ID')
-const session = await connect('http://127.0.0.1:8792', sessionId, {
+const session = await connect('http://127.0.0.1:3639', sessionId, {
   token: process.env.DINKSTER_AGENT_TOKEN,
   owner: 'alice',
   harness: 'my-agent',
@@ -52,13 +58,7 @@ const session = await connect('http://127.0.0.1:8792', sessionId, {
 })
 try {
   await session.settle()
-  const submitted = await session.submit()
-  if (!submitted.ok) {
-    console.error(submitted.diagnostics)
-  } else {
-    const jobId = submitted.execution.prompt
-    console.log(jobId, await session.events({ jobId, waitMs: 30_000 }))
-  }
+  console.log(session.getDocument())
 } finally {
   session.close()
 }
@@ -103,7 +103,9 @@ and returns every event and operation Problem collected during that invocation.
 
 ## MCP stdio server
 
-After installing dependencies, substitute the absolute package path below.
+Start the engine first. The MCP server requests a WebSocket ticket at startup
+and exits with `fetch failed` if the engine is unreachable. After installing
+dependencies, substitute the absolute package path below.
 Run `tsx` via `pnpm exec` to keep script banners out of the stdio protocol:
 
 ```json
@@ -113,7 +115,7 @@ Run `tsx` via `pnpm exec` to keep script banners out of the stdio protocol:
       "command": "pnpm",
       "args": [
         "--dir", "/path/to/dinkster-agent-host/packages/agent-host",
-        "exec", "tsx", "src/mcp-main.ts", "--base-url", "http://127.0.0.1:8792"
+        "exec", "tsx", "src/mcp-main.ts", "--base-url", "http://127.0.0.1:3639"
       ]
     }
   }
@@ -131,28 +133,18 @@ harness.
 
 ## CLI
 
-These are independent examples. Substitute real IDs and use a node type from
-your catalog. Adding one node to an empty session is not a runnable workflow.
+These are independent examples. Substitute a real shared session ID. The
+default CLI engine listens on port 3639. The pinned example below uses a
+different port.
 
 ```sh
-pnpm --filter @dinkster/agent-host start -- --base-url http://127.0.0.1:8792 sessions create
+pnpm --filter @dinkster/agent-host start -- --base-url http://127.0.0.1:3639 sessions list
+pnpm --filter @dinkster/agent-host start -- --base-url http://127.0.0.1:3639 sessions create
 pnpm --filter @dinkster/agent-host start -- commands list
 pnpm --filter @dinkster/agent-host start -- \
-  --base-url http://127.0.0.1:8792 --session SESSION_ID \
-  dispatch --command node.add \
-  --params '{"graphId":"g0","type":"dinkster.int","position":{"x":100,"y":100}}'
+  --base-url http://127.0.0.1:3639 --session SESSION_ID document get
 pnpm --filter @dinkster/agent-host start -- \
-  --base-url http://127.0.0.1:8792 --session SESSION_ID document get
-pnpm --filter @dinkster/agent-host start -- \
-  --base-url http://127.0.0.1:8792 --session SESSION_ID --actor-id AGENT_ID job submit
-pnpm --filter @dinkster/agent-host start -- \
-  --base-url http://127.0.0.1:8792 --session SESSION_ID --actor-id AGENT_ID \
-  execution events --job JOB_ID --wait 30000
-pnpm --filter @dinkster/agent-host start -- \
-  --base-url http://127.0.0.1:8792 --session SESSION_ID --actor-id AGENT_ID \
-  value get --job JOB_ID --node RUNTIME_NODE_ID --output OUTPUT_ID
-pnpm --filter @dinkster/agent-host start -- \
-  --base-url http://127.0.0.1:8792 --session SESSION_ID \
+  --base-url http://127.0.0.1:3639 --session SESSION_ID \
   propose-setting --setting canvas.grid.visible --value false \
   --note 'Reduce visual clutter' --hold 300
 ```
@@ -192,7 +184,7 @@ printing either credential:
 
 ```sh
 pnpm --filter @dinkster/agent-host exec tsx src/main.ts \
-  --base-url http://127.0.0.1:8792 login --scope shared \
+  --base-url http://127.0.0.1:3639 login --scope shared \
   --session-token-file /private/user-session \
   --token-file /private/agent-delegation
 ```
@@ -223,3 +215,10 @@ frontend session. With authentication enabled, set `DINKSTER_AGENT_TOKEN` to a
 delegation before running the same command. The live integration tests use
 `DINKSTER_AGENT_LIVE_URL=http://127.0.0.1:8792 pnpm test` to exercise compile,
 submit, event, output, value, replay, and cancellation against the same server.
+
+## Acknowledgements
+
+The host uses the [Dinkster editor](https://github.com/Kosinkadink/Dinkster-Frontend)
+team's client and workflow compiler, the Model Context Protocol TypeScript SDK
+for stdio tools and Zod for their input schemas. Send agent integration fixes
+and proposals to this repository. See the [project license](LICENSE).
